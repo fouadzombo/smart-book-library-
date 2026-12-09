@@ -1,0 +1,23 @@
+name: smart_book_library
+description: Smart Book Library - personal library manager
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  supabase_flutter: ^2.8.0
+  hive_ce_flutter: ^2.1.0
+  http: ^1.2.0
+  mobile_scanner: ^6.0.0
+  image_picker: ^1.1.0
+  uuid: ^4.5.0
+
+flutter:
+  uses-material-design: true
