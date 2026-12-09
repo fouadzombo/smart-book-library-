@@ -1,0 +1,470 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../models/book.dart';
+import '../services/book_lookup.dart';
+import '../services/store.dart';
+import '../strings.dart';
+import '../widgets/cover_image.dart';
+
+class BookFormScreen extends StatefulWidget {
+  const BookFormScreen({super.key, this.book, this.isbn});
+  final Book? book;
+  final String? isbn;
+
+  @override
+  State<BookFormScreen> createState() => _BookFormScreenState();
+}
+
+class _BookFormScreenState extends State<BookFormScreen> {
+  static const _textKeys = [
+    'title',
+    'original_title',
+    'authors',
+    'publisher',
+    'publisher_place',
+    'year',
+    'isbn',
+    'pages',
+    'lang',
+    'translator',
+    'editor',
+    'edition',
+    'category',
+    'keywords',
+    'description',
+    'room',
+    'cabinet',
+    'shelf',
+    'position',
+    'notes',
+    'current_page',
+    'reading_minutes',
+    'reader_notes',
+  ];
+
+  final _formKey = GlobalKey<FormState>();
+  final Map<String, TextEditingController> _c = {};
+  late final Book _orig = widget.book ?? Book();
+  late String _ownership = _orig.ownership;
+  late String _status = _orig.readingStatus;
+  late String _format = _orig.format;
+  late String _cover = _orig.cover;
+  late String _coverPath = _orig.coverPath;
+  String? _acquired, _started, _finished;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final m = _orig.toMap();
+    for (final k in _textKeys) {
+      final v = m[k];
+      _c[k] = TextEditingController(text: v == null ? '' : v.toString());
+    }
+    // numeric zero defaults look odd on a new book
+    if (widget.book == null) {
+      for (final k in ['current_page', 'reading_minutes']) {
+        _c[k]!.text = '';
+      }
+    }
+    _acquired = _orig.acquiredAt;
+    _started = _orig.startedAt;
+    _finished = _orig.finishedAt;
+    if (widget.isbn != null) {
+      _c['isbn']!.text = widget.isbn!;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _lookup(auto: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _lookup({bool auto = false}) async {
+    final isbn = _c['isbn']!.text.trim();
+    final q = isbn.isNotEmpty ? isbn : _c['title']!.text.trim();
+    if (q.isEmpty) return;
+    setState(() => _busy = true);
+    final res = await BookLookup.search(q);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (res.isEmpty) {
+      _snack(tr(context, 'no_results'));
+      return;
+    }
+    Book? pick = res.first;
+    if (!BookLookup.looksLikeIsbn(q) && res.length > 1) {
+      pick = await showDialog<Book>(
+        context: context,
+        builder: (c) => SimpleDialog(
+          title: Text(tr(c, 'pick_result')),
+          children: [
+            for (final r in res)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(c, r),
+                child: Text(
+                  [r.title, r.authors, r.year]
+                      .where((s) => s.isNotEmpty)
+                      .join(' · '),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+    if (pick == null || !mounted) return;
+    _apply(pick);
+    _snack(tr(context, 'review_info'));
+  }
+
+  void _apply(Book r) {
+    void put(String k, String v) {
+      if (v.isNotEmpty) _c[k]!.text = v;
+    }
+
+    put('title', r.title);
+    put('authors', r.authors);
+    put('publisher', r.publisher);
+    put('publisher_place', r.publisherPlace);
+    put('year', r.year);
+    put('isbn', r.isbn);
+    put('lang', r.lang);
+    put('category', r.category);
+    put('description', r.description);
+    if (r.pages != null) _c['pages']!.text = '${r.pages}';
+    if (r.cover.isNotEmpty) _cover = r.cover;
+    setState(() {});
+  }
+
+  Future<void> _pickCover() async {
+    if (store.user == null) {
+      _snack(tr(context, 'need_login_photo'));
+      return;
+    }
+    ImageSource src = ImageSource.gallery;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final chosen = await showModalBottomSheet<ImageSource>(
+        context: context,
+        builder: (c) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera),
+              title: Text(tr(c, 'camera')),
+              onTap: () => Navigator.pop(c, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: Text(tr(c, 'gallery')),
+              onTap: () => Navigator.pop(c, ImageSource.gallery),
+            ),
+          ]),
+        ),
+      );
+      if (chosen == null) return;
+      src = chosen;
+    }
+    try {
+      final x = await ImagePicker()
+          .pickImage(source: src, maxWidth: 900, imageQuality: 75);
+      if (x == null) return;
+      setState(() => _busy = true);
+      final bytes = await x.readAsBytes();
+      final path = await store.uploadCover(_orig.id, bytes);
+      if (path != null) _coverPath = path;
+    } catch (e) {
+      if (mounted) _snack(e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Book _collect() {
+    final m = _orig.toMap();
+    for (final k in _textKeys) {
+      m[k] = _c[k]!.text.trim();
+    }
+    m['pages'] = int.tryParse(_c['pages']!.text.trim());
+    m['position'] = int.tryParse(_c['position']!.text.trim());
+    m['current_page'] = int.tryParse(_c['current_page']!.text.trim()) ?? 0;
+    m['reading_minutes'] =
+        int.tryParse(_c['reading_minutes']!.text.trim()) ?? 0;
+    m['ownership'] = _ownership;
+    m['reading_status'] = _status;
+    m['format'] = _format;
+    m['acquired_at'] = _acquired;
+    m['started_at'] = _started;
+    m['finished_at'] = _finished;
+    m['cover'] = _cover;
+    m['cover_path'] = _coverPath;
+    m['deleted'] = false;
+    return Book.fromMap(m);
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    final b = _collect();
+    if (widget.book == null && b.isbn.isNotEmpty) {
+      final key = BookLookup.cleanIsbn(b.isbn);
+      final dup = store.books.any(
+          (x) => x.id != b.id && BookLookup.cleanIsbn(x.isbn) == key);
+      if (dup) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(tr(c, 'duplicate_title')),
+            content: Text(tr(c, 'duplicate_msg')),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: Text(tr(c, 'cancel'))),
+              FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: Text(tr(c, 'add_copy'))),
+            ],
+          ),
+        );
+        if (ok != true) return;
+      }
+    }
+    await store.save(b);
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr(c, 'confirm_delete')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(tr(c, 'cancel'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(tr(c, 'delete'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await store.remove(_orig);
+    if (mounted) Navigator.pop(context);
+  }
+
+  // ---- widgets ----
+  Widget _tf(String key,
+      {int lines = 1, bool number = false, bool required = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        controller: _c[key],
+        minLines: lines,
+        maxLines: lines == 1 ? 1 : lines + 3,
+        keyboardType: number ? TextInputType.number : TextInputType.text,
+        onChanged: (_) {
+          if (key == 'current_page' || key == 'pages') setState(() {});
+        },
+        validator: required
+            ? (v) => (v == null || v.trim().isEmpty)
+                ? tr(context, 'required')
+                : null
+            : null,
+        decoration: InputDecoration(
+          labelText: tr(context, key),
+          border: const OutlineInputBorder(),
+        ),
+      ),
+    );
+  }
+
+  Widget _drop(String label, String value, List<String> options,
+      void Function(String) onChanged) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InputDecorator(
+        decoration: InputDecoration(
+            labelText: label, border: const OutlineInputBorder()),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: value,
+            isExpanded: true,
+            items: [
+              for (final o in options)
+                DropdownMenuItem(value: o, child: Text(tr(context, o))),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => onChanged(v));
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _date(String labelKey, String? value, void Function(String?) set) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        onTap: () async {
+          final now = DateTime.now();
+          final d = await showDatePicker(
+            context: context,
+            initialDate: DateTime.tryParse(value ?? '') ?? now,
+            firstDate: DateTime(1900),
+            lastDate: DateTime(now.year + 1),
+          );
+          if (d != null) {
+            final s = '${d.year.toString().padLeft(4, '0')}-'
+                '${d.month.toString().padLeft(2, '0')}-'
+                '${d.day.toString().padLeft(2, '0')}';
+            setState(() => set(s));
+          }
+        },
+        child: InputDecorator(
+          decoration: InputDecoration(
+            labelText: tr(context, labelKey),
+            border: const OutlineInputBorder(),
+            suffixIcon: value == null
+                ? const Icon(Icons.calendar_today)
+                : IconButton(
+                    icon: const Icon(Icons.clear),
+                    onPressed: () => setState(() => set(null)),
+                  ),
+          ),
+          child: Text(value ?? ''),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String key) => Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 12),
+        child: Text(tr(context, key),
+            style: Theme.of(context).textTheme.titleMedium),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = int.tryParse(_c['pages']!.text.trim());
+    final cur = int.tryParse(_c['current_page']!.text.trim()) ?? 0;
+    final progress =
+        (pages == null || pages <= 0) ? 0.0 : (cur / pages).clamp(0.0, 1.0);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr(context,
+            widget.book == null ? 'add_book' : 'edit_book')),
+        actions: [
+          if (widget.book != null)
+            IconButton(
+              tooltip: tr(context, 'delete'),
+              icon: const Icon(Icons.delete_outline),
+              onPressed: _delete,
+            ),
+          IconButton(
+            tooltip: tr(context, 'save'),
+            icon: const Icon(Icons.check),
+            onPressed: _busy ? null : _save,
+          ),
+        ],
+        bottom: _busy
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(),
+              )
+            : null,
+      ),
+      body: Form(
+        key: _formKey,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Row(children: [
+                  CoverImage(
+                    cover: _cover,
+                    coverPath: _coverPath,
+                    width: 90,
+                    height: 128,
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Wrap(spacing: 8, runSpacing: 8, children: [
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => _lookup(),
+                        icon: const Icon(Icons.travel_explore),
+                        label: Text(tr(context, 'search_online')),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _pickCover,
+                        icon: const Icon(Icons.photo_camera),
+                        label: Text(tr(context, 'cover_photo')),
+                      ),
+                    ]),
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                _tf('title', required: true),
+                _tf('original_title'),
+                _tf('authors'),
+                _tf('publisher'),
+                _tf('publisher_place'),
+                _tf('year', number: true),
+                _tf('isbn'),
+                _tf('pages', number: true),
+                _tf('lang'),
+                _tf('translator'),
+                _tf('editor'),
+                _tf('edition'),
+                _tf('category'),
+                _tf('keywords'),
+                _tf('description', lines: 3),
+                _drop(tr(context, 'ownership'), _ownership,
+                    ['owned', 'wishlist', 'not_owned'], (v) => _ownership = v),
+                _drop(tr(context, 'format'), _format,
+                    ['audiobook', 'digital', 'hardcover', 'paperback'],
+                    (v) => _format = v),
+                _section('location'),
+                _tf('room'),
+                _tf('cabinet'),
+                _tf('shelf'),
+                _tf('position', number: true),
+                _date('acquired_at', _acquired, (v) => _acquired = v),
+                _tf('notes', lines: 2),
+                _section('reading_progress'),
+                _drop(tr(context, 'reading_status'), _status,
+                    ['unread', 'to_read', 'reading', 'read', 'not_finished'],
+                    (v) => _status = v),
+                _tf('current_page', number: true),
+                LinearProgressIndicator(value: progress, minHeight: 8),
+                const SizedBox(height: 16),
+                _date('started_at', _started, (v) => _started = v),
+                _date('finished_at', _finished, (v) => _finished = v),
+                _tf('reading_minutes', number: true),
+                _tf('reader_notes', lines: 2),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _busy ? null : _save,
+                  child: Text(tr(context, 'save')),
+                ),
+                const SizedBox(height: 40),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
