@@ -2,9 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/book.dart';
+import '../services/pdf_picker.dart';
 import '../services/store.dart';
+import '../theme.dart';
 import '../strings.dart';
-import '../widgets/cover_image.dart';
+import '../widgets/book_card.dart';
 import 'book_form_screen.dart';
 import 'scan_screen.dart';
 import 'settings_page.dart';
@@ -57,6 +59,11 @@ class _HomeScreenState extends State<HomeScreen> {
             title: Text(tr(c, 'add_manual')),
             onTap: () => Navigator.pop(c, 'manual'),
           ),
+          ListTile(
+            leading: const Icon(Icons.picture_as_pdf),
+            title: Text(tr(c, 'add_from_pdf')),
+            onTap: () => Navigator.pop(c, 'pdf'),
+          ),
         ]),
       ),
     );
@@ -67,6 +74,16 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted || isbn == null) return;
       Navigator.push(context,
           MaterialPageRoute(builder: (_) => BookFormScreen(isbn: isbn)));
+    } else if (choice == 'pdf') {
+      if (store.user == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr(context, 'pdf_need_login'))));
+        return;
+      }
+      final f = await pickPdf();
+      if (!mounted || f == null) return;
+      Navigator.push(context,
+          MaterialPageRoute(builder: (_) => BookFormScreen(pdf: f)));
     } else {
       Navigator.push(
           context, MaterialPageRoute(builder: (_) => const BookFormScreen()));
@@ -141,10 +158,12 @@ class DashboardPage extends StatelessWidget {
         final books = store.books;
         int n(bool Function(Book) f) => books.where(f).length;
 
-        Widget card(IconData icon, String label, int count, Color color,
+        final dashText = uiColor(context, 'dash_text');
+        Widget card(IconData icon, String label, int count, String colorKey,
             BookFilter filter) {
           return Card(
-            color: color,
+            color: uiColor(context, colorKey),
+            surfaceTintColor: Colors.transparent,
             child: InkWell(
               onTap: () => onFilter(filter),
               child: Padding(
@@ -152,11 +171,16 @@ class DashboardPage extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 36),
+                    Icon(icon, size: 36, color: dashText),
                     const SizedBox(height: 8),
                     Text('$count',
-                        style: Theme.of(context).textTheme.headlineMedium),
-                    Text(label, textAlign: TextAlign.center),
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineMedium
+                            ?.copyWith(color: dashText)),
+                    Text(label,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: dashText)),
                   ],
                 ),
               ),
@@ -177,16 +201,16 @@ class DashboardPage extends StatelessWidget {
               physics: const NeverScrollableScrollPhysics(),
               children: [
                 card(Icons.library_books, tr(context, 'all_books'),
-                    books.length, const Color(0xFFBBDEFB), BookFilter()),
+                    books.length, 'dash_all', BookFilter()),
                 card(Icons.home_work, tr(context, 'my_library'),
-                    n((b) => b.ownership == 'owned'), const Color(0xFFC8E6C9),
+                    n((b) => b.ownership == 'owned'), 'dash_owned',
                     BookFilter(ownership: 'owned')),
                 card(Icons.favorite, tr(context, 'wishlist'),
                     n((b) => b.ownership == 'wishlist'),
-                    const Color(0xFFF8BBD0), BookFilter(ownership: 'wishlist')),
+                    'dash_wishlist', BookFilter(ownership: 'wishlist')),
                 card(Icons.bookmark_border, tr(context, 'not_owned'),
                     n((b) => b.ownership == 'not_owned'),
-                    const Color(0xFFFFE0B2), BookFilter(ownership: 'not_owned')),
+                    'dash_not_owned', BookFilter(ownership: 'not_owned')),
               ],
             ),
             const SizedBox(height: 16),
@@ -343,15 +367,17 @@ class _BooksPageState extends State<BooksPage> {
                       isDense: true,
                       items: [
                         DropdownMenuItem(
-                            value: 'title', child: Text(tr(context, 'title'))),
+                            value: 'title',
+                            child: Text(tr(context, 'sort_title'))),
                         DropdownMenuItem(
                             value: 'authors',
-                            child: Text(tr(context, 'authors'))),
+                            child: Text(tr(context, 'sort_authors'))),
                         DropdownMenuItem(
-                            value: 'year', child: Text(tr(context, 'year'))),
+                            value: 'year',
+                            child: Text(tr(context, 'sort_year'))),
                         DropdownMenuItem(
                             value: 'added',
-                            child: Text(tr(context, 'edit_book'))),
+                            child: Text(tr(context, 'sort_added'))),
                       ],
                       onChanged: (v) => setState(() => _sort = v ?? 'title'),
                     ),
@@ -370,20 +396,21 @@ class _BooksPageState extends State<BooksPage> {
           Expanded(
             child: list.isEmpty
                 ? Center(child: Text(tr(context, 'no_books')))
-                : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 90),
+                : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 90),
+                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 240,
+                      childAspectRatio: 0.54,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                    ),
                     itemCount: list.length,
                     itemBuilder: (context, i) {
                       final b = list[i];
-                      return ListTile(
-                        leading: CoverImage(
-                            cover: b.cover, coverPath: b.coverPath),
-                        title: Text(b.title),
-                        subtitle: Text([b.authors, b.year]
-                            .where((s) => s.isNotEmpty)
-                            .join(' · ')),
-                        trailing: Text(tr(context, b.readingStatus)),
-                        onTap: () => Navigator.push(
+                      return BookCard(
+                        key: ValueKey(b.id),
+                        book: b,
+                        onOpen: () => Navigator.push(
                           context,
                           MaterialPageRoute(
                               builder: (_) => BookFormScreen(book: b)),

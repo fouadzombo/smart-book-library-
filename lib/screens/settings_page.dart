@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/store.dart';
+import 'colors_page.dart';
 import '../strings.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -58,6 +59,7 @@ class SettingsPage extends StatelessWidget {
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'ar', label: Text('العربية')),
+                ButtonSegment(value: 'fr', label: Text('Français')),
                 ButtonSegment(value: 'en', label: Text('English')),
               ],
               selected: {store.lang},
@@ -77,6 +79,18 @@ class SettingsPage extends StatelessWidget {
               ],
               selected: {store.theme},
               onSelectionChanged: (s) => store.setTheme(s.first),
+            ),
+            const SizedBox(height: 16),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.palette_outlined),
+              title: Text(tr(context, 'customize_colors')),
+              subtitle: Text(tr(context, 'customize_colors_hint')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ColorsPage()),
+              ),
             ),
           ],
         );

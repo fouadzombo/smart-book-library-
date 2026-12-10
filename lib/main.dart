@@ -7,6 +7,7 @@ import 'config.dart';
 import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
 import 'services/store.dart';
+import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,19 +28,15 @@ class App extends StatelessWidget {
         title: 'Smart Book Library',
         debugShowCheckedModeBanner: false,
         locale: Locale(store.lang),
-        supportedLocales: const [Locale('ar'), Locale('en')],
+        supportedLocales: const [Locale('ar'), Locale('fr'), Locale('en')],
         localizationsDelegates: const [
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
         themeMode: store.themeMode,
-        theme: ThemeData(
-            colorSchemeSeed: const Color(0xFF2E6F6B), useMaterial3: true),
-        darkTheme: ThemeData(
-            colorSchemeSeed: const Color(0xFF2E6F6B),
-            brightness: Brightness.dark,
-            useMaterial3: true),
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
         home: const Root(),
       ),
     );

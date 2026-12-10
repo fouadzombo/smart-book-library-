@@ -1,12 +1,13 @@
 [Setup]
 AppName=Smart Book Library
-AppVersion=1.0.0
-DefaultDirName={autopf}\SmartBookLibrary
+AppVersion=1.1.0
+DefaultDirName={userpf}\SmartBookLibrary
 DefaultGroupName=Smart Book Library
 OutputDir=output
 OutputBaseFilename=SmartBookLibrary-Setup
 Compression=lzma
 SolidCompression=yes
+PrivilegesRequired=lowest
 ArchitecturesInstallIn64BitMode=x64
 
 [Files]

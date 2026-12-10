@@ -1,17 +1,23 @@
+import 'dart:typed_data';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/book.dart';
 import '../services/book_lookup.dart';
+import '../services/open.dart';
+import '../services/pdf_picker.dart';
 import '../services/store.dart';
 import '../strings.dart';
 import '../widgets/cover_image.dart';
 
 class BookFormScreen extends StatefulWidget {
-  const BookFormScreen({super.key, this.book, this.isbn});
+  const BookFormScreen({super.key, this.book, this.isbn, this.pdf});
   final Book? book;
   final String? isbn;
+  final XFile? pdf;
 
   @override
   State<BookFormScreen> createState() => _BookFormScreenState();
@@ -42,6 +48,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
     'current_page',
     'reading_minutes',
     'reader_notes',
+    'quotes_text',
   ];
 
   final _formKey = GlobalKey<FormState>();
@@ -52,6 +59,12 @@ class _BookFormScreenState extends State<BookFormScreen> {
   late String _format = _orig.format;
   late String _cover = _orig.cover;
   late String _coverPath = _orig.coverPath;
+  late String _filePath = _orig.filePath;
+  late String _fileName = _orig.fileName;
+  late List<Map<String, String>> _links =
+      _orig.links.map((e) => Map<String, String>.from(e)).toList();
+  Uint8List? _pdfBytes;
+  String? _searchLang;
   String? _acquired, _started, _finished;
   bool _busy = false;
 
@@ -63,7 +76,6 @@ class _BookFormScreenState extends State<BookFormScreen> {
       final v = m[k];
       _c[k] = TextEditingController(text: v == null ? '' : v.toString());
     }
-    // numeric zero defaults look odd on a new book
     if (widget.book == null) {
       for (final k in ['current_page', 'reading_minutes']) {
         _c[k]!.text = '';
@@ -75,6 +87,11 @@ class _BookFormScreenState extends State<BookFormScreen> {
     if (widget.isbn != null) {
       _c['isbn']!.text = widget.isbn!;
       WidgetsBinding.instance.addPostFrameCallback((_) => _lookup(auto: true));
+    }
+    if (widget.pdf != null) {
+      _format = 'digital';
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _attach(widget.pdf!));
     }
   }
 
@@ -90,26 +107,35 @@ class _BookFormScreenState extends State<BookFormScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  // ---------------------------------------------------------- online search
   Future<void> _lookup({bool auto = false}) async {
     final isbn = _c['isbn']!.text.trim();
     final q = isbn.isNotEmpty ? isbn : _c['title']!.text.trim();
-    if (q.isEmpty) return;
-    setState(() => _busy = true);
-    final res = await BookLookup.search(q);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (res.isEmpty) {
-      _snack(tr(context, 'no_results'));
+    if (q.isEmpty) {
+      _snack(tr(context, 'enter_query'));
       return;
     }
-    Book? pick = res.first;
-    if (!BookLookup.looksLikeIsbn(q) && res.length > 1) {
+    setState(() => _busy = true);
+    LookupResult res;
+    try {
+      res = await BookLookup.search(q, lang: _searchLang);
+    } catch (_) {
+      res = LookupResult([], unreachable: true);
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (res.books.isEmpty) {
+      _snack(tr(context, res.unreachable ? 'no_connection' : 'no_results'));
+      return;
+    }
+    Book? pick = res.books.first;
+    if (!BookLookup.looksLikeIsbn(q) && res.books.length > 1) {
       pick = await showDialog<Book>(
         context: context,
         builder: (c) => SimpleDialog(
           title: Text(tr(c, 'pick_result')),
           children: [
-            for (final r in res)
+            for (final r in res.books)
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(c, r),
                 child: Text(
@@ -138,7 +164,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
     put('publisher_place', r.publisherPlace);
     put('year', r.year);
     put('isbn', r.isbn);
-    put('lang', r.lang);
+    put('lang', BookLookup.langName(r.lang));
     put('category', r.category);
     put('description', r.description);
     if (r.pages != null) _c['pages']!.text = '${r.pages}';
@@ -146,6 +172,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
     setState(() {});
   }
 
+  // ------------------------------------------------------------------ cover
   Future<void> _pickCover() async {
     if (store.user == null) {
       _snack(tr(context, 'need_login_photo'));
@@ -188,6 +215,102 @@ class _BookFormScreenState extends State<BookFormScreen> {
     }
   }
 
+  // -------------------------------------------------------------------- PDF
+  Future<void> _choosePdf() async {
+    if (store.user == null) {
+      _snack(tr(context, 'pdf_need_login'));
+      return;
+    }
+    final f = await pickPdf();
+    if (f == null || !mounted) return;
+    await _attach(f);
+  }
+
+  Future<void> _attach(XFile f) async {
+    final bytes = await f.readAsBytes();
+    if (!mounted) return;
+    if (bytes.length > 50 * 1024 * 1024) {
+      _snack(tr(context, 'pdf_too_big'));
+      return;
+    }
+    setState(() {
+      _pdfBytes = bytes;
+      _fileName = f.name;
+      if (_c['title']!.text.trim().isEmpty) {
+        _c['title']!.text = f.name
+            .replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '')
+            .replaceAll(RegExp(r'[_]+'), ' ')
+            .trim();
+      }
+    });
+  }
+
+  Future<void> _openPdf() async {
+    await openBookPdf(context, _collectForOpen());
+  }
+
+  Book _collectForOpen() {
+    final b = Book(id: _orig.id);
+    b.filePath = _filePath;
+    return b;
+  }
+
+  void _removePdf() {
+    setState(() {
+      _pdfBytes = null;
+      _filePath = '';
+      _fileName = '';
+    });
+  }
+
+  // ------------------------------------------------------------------ links
+  Future<void> _addLink() async {
+    final title = TextEditingController();
+    final url = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr(c, 'add_link')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: title,
+            decoration: InputDecoration(
+                labelText: tr(c, 'link_title'),
+                border: const OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: TextField(
+              controller: url,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                  labelText: tr(c, 'link_url'),
+                  hintText: 'https://www.youtube.com/...',
+                  border: const OutlineInputBorder()),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(tr(c, 'cancel'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(tr(c, 'ok'))),
+        ],
+      ),
+    );
+    final t = title.text.trim();
+    final u = url.text.trim();
+    title.dispose();
+    url.dispose();
+    if (ok == true && u.isNotEmpty) {
+      setState(() => _links.add({'title': t, 'url': u}));
+    }
+  }
+
+  // ------------------------------------------------------------------- save
   Book _collect() {
     final m = _orig.toMap();
     for (final k in _textKeys) {
@@ -206,18 +329,41 @@ class _BookFormScreenState extends State<BookFormScreen> {
     m['finished_at'] = _finished;
     m['cover'] = _cover;
     m['cover_path'] = _coverPath;
+    m['links'] = _links;
+    m['file_path'] = _filePath;
+    m['file_name'] = _fileName;
     m['deleted'] = false;
     return Book.fromMap(m);
   }
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    // upload the PDF first (needs an account)
+    if (_pdfBytes != null) {
+      setState(() => _busy = true);
+      try {
+        final p = await store.uploadPdf(_orig.id, _pdfBytes!);
+        if (p != null) {
+          _filePath = p;
+        } else {
+          _fileName = _orig.fileName;
+          if (mounted) _snack(tr(context, 'pdf_need_login'));
+        }
+      } catch (_) {
+        _filePath = _orig.filePath;
+        _fileName = _orig.fileName;
+        if (mounted) _snack(tr(context, 'pdf_failed'));
+      }
+      if (mounted) setState(() => _busy = false);
+    }
+
     final b = _collect();
     if (widget.book == null && b.isbn.isNotEmpty) {
       final key = BookLookup.cleanIsbn(b.isbn);
       final dup = store.books.any(
           (x) => x.id != b.id && BookLookup.cleanIsbn(x.isbn) == key);
-      if (dup) {
+      if (dup && mounted) {
         final ok = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
@@ -235,6 +381,9 @@ class _BookFormScreenState extends State<BookFormScreen> {
         );
         if (ok != true) return;
       }
+    }
+    if (_orig.filePath.isNotEmpty && _filePath.isEmpty) {
+      await store.deletePdf(_orig.filePath);
     }
     await store.save(b);
     if (mounted) Navigator.pop(context);
@@ -260,7 +409,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
     if (mounted) Navigator.pop(context);
   }
 
-  // ---- widgets ----
+  // ---------------------------------------------------------------- widgets
   Widget _tf(String key,
       {int lines = 1, bool number = false, bool required = false}) {
     return Padding(
@@ -352,6 +501,130 @@ class _BookFormScreenState extends State<BookFormScreen> {
             style: Theme.of(context).textTheme.titleMedium),
       );
 
+  Widget _searchLangDrop() {
+    return SizedBox(
+      width: 190,
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: tr(context, 'search_lang'),
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String?>(
+            value: _searchLang,
+            isExpanded: true,
+            isDense: true,
+            items: [
+              DropdownMenuItem<String?>(
+                  value: null, child: Text(tr(context, 'lang_any'))),
+              DropdownMenuItem<String?>(
+                  value: 'ar', child: Text(tr(context, 'lang_ar'))),
+              DropdownMenuItem<String?>(
+                  value: 'fr', child: Text(tr(context, 'lang_fr'))),
+              DropdownMenuItem<String?>(
+                  value: 'en', child: Text(tr(context, 'lang_en'))),
+            ],
+            onChanged: (v) => setState(() => _searchLang = v),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pdfSection() {
+    final hasFile = _fileName.isNotEmpty || _filePath.isNotEmpty;
+    final canOpen = _filePath.isNotEmpty && _pdfBytes == null;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Icon(Icons.picture_as_pdf),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  hasFile
+                      ? '${_fileName.isEmpty ? 'PDF' : _fileName}'
+                          '${_pdfBytes != null ? '  (${tr(context, 'pdf_pending')})' : ''}'
+                      : tr(context, 'no_file'),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _choosePdf,
+                icon: const Icon(Icons.attach_file),
+                label: Text(tr(context, hasFile ? 'replace_pdf' : 'attach_pdf')),
+              ),
+              if (canOpen)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _openPdf,
+                  icon: const Icon(Icons.open_in_new),
+                  label: Text(tr(context, 'open_pdf')),
+                ),
+              if (hasFile)
+                TextButton.icon(
+                  onPressed: _busy ? null : _removePdf,
+                  icon: const Icon(Icons.close),
+                  label: Text(tr(context, 'remove_pdf')),
+                ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _linksSection() {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_links.isEmpty) Text(tr(context, 'no_links')),
+            for (var i = 0; i < _links.length; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(_links[i]['url']!.contains('youtu')
+                    ? Icons.smart_display
+                    : Icons.link),
+                title: Text(
+                  (_links[i]['title'] ?? '').isEmpty
+                      ? _links[i]['url']!
+                      : _links[i]['title']!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: (_links[i]['title'] ?? '').isEmpty
+                    ? null
+                    : Text(_links[i]['url']!,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => openUrl(_links[i]['url']!),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => setState(() => _links.removeAt(i)),
+                ),
+              ),
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: _addLink,
+              icon: const Icon(Icons.add_link),
+              label: Text(tr(context, 'add_link')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = int.tryParse(_c['pages']!.text.trim());
@@ -361,8 +634,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(tr(context,
-            widget.book == null ? 'add_book' : 'edit_book')),
+        title: Text(tr(context, widget.book == null ? 'add_book' : 'edit_book')),
         actions: [
           if (widget.book != null)
             IconButton(
@@ -392,7 +664,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Row(children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   CoverImage(
                     cover: _cover,
                     coverPath: _coverPath,
@@ -402,6 +674,7 @@ class _BookFormScreenState extends State<BookFormScreen> {
                   const SizedBox(width: 16),
                   Expanded(
                     child: Wrap(spacing: 8, runSpacing: 8, children: [
+                      _searchLangDrop(),
                       FilledButton.icon(
                         onPressed: _busy ? null : () => _lookup(),
                         icon: const Icon(Icons.travel_explore),
@@ -436,6 +709,12 @@ class _BookFormScreenState extends State<BookFormScreen> {
                 _drop(tr(context, 'format'), _format,
                     ['audiobook', 'digital', 'hardcover', 'paperback'],
                     (v) => _format = v),
+                _section('pdf_file'),
+                _pdfSection(),
+                _section('quotes_text'),
+                _tf('quotes_text', lines: 5),
+                _section('links'),
+                _linksSection(),
                 _section('location'),
                 _tf('room'),
                 _tf('cabinet'),

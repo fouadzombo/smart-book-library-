@@ -19,13 +19,13 @@ class CoverImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final placeholder = Container(
-      width: width,
-      height: height,
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: Icon(Icons.menu_book, size: width * 0.5),
+      alignment: Alignment.center,
+      child: Icon(Icons.menu_book,
+          size: 32, color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(6),
       child: SizedBox(
         width: width,
         height: height,
@@ -37,6 +37,7 @@ class CoverImage extends StatelessWidget {
             return Image.network(
               url,
               fit: BoxFit.cover,
+              webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
               errorBuilder: (_, __, ___) => placeholder,
             );
           },

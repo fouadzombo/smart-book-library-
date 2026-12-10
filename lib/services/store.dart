@@ -7,6 +7,7 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/book.dart';
+import '../theme.dart';
 
 /// Single shared instance used by the whole app.
 final store = Store();
@@ -61,6 +62,46 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- custom colors ----
+  Map<String, int> get _customColors {
+    final raw = _meta.get('colors', defaultValue: <dynamic, dynamic>{});
+    final out = <String, int>{};
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        if (v is int) out[k.toString()] = v;
+      });
+    }
+    return out;
+  }
+
+  bool hasCustomColor(String key) => _customColors.containsKey(key);
+
+  Color color(String key, Brightness b) {
+    final v = _customColors[key];
+    if (v != null) return Color(v);
+    final slot = colorSlots.firstWhere((s) => s.key == key);
+    return b == Brightness.dark ? slot.dark : slot.light;
+  }
+
+  Future<void> setColor(String key, Color c) async {
+    final m = _customColors;
+    m[key] = c.toARGB32();
+    await _meta.put('colors', m);
+    notifyListeners();
+  }
+
+  Future<void> resetColor(String key) async {
+    final m = _customColors;
+    m.remove(key);
+    await _meta.put('colors', m);
+    notifyListeners();
+  }
+
+  Future<void> resetColors() async {
+    await _meta.put('colors', <String, int>{});
+    notifyListeners();
+  }
+
   // ---- data ----
   List<Book> get books {
     return _cache ??= _books.values
@@ -87,6 +128,11 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> remove(Book b) async {
+    if (b.filePath.isNotEmpty) {
+      await deletePdf(b.filePath);
+      b.filePath = '';
+      b.fileName = '';
+    }
     b.deleted = true;
     await save(b);
   }
@@ -117,6 +163,31 @@ class Store extends ChangeNotifier {
         );
     _urlCache.remove(path);
     return path;
+  }
+
+  // ---- PDF files ----
+  Future<String?> uploadPdf(String bookId, Uint8List bytes) async {
+    final u = user;
+    if (u == null) return null;
+    final path = '${u.id}/$bookId.pdf';
+    await _sb.storage.from('files').uploadBinary(
+          path,
+          bytes,
+          fileOptions:
+              const FileOptions(upsert: true, contentType: 'application/pdf'),
+        );
+    return path;
+  }
+
+  Future<String?> pdfUrl(String path) async {
+    if (user == null) return null;
+    return _sb.storage.from('files').createSignedUrl(path, 3600);
+  }
+
+  Future<void> deletePdf(String path) async {
+    try {
+      await _sb.storage.from('files').remove([path]);
+    } catch (_) {}
   }
 
   // ---- sync (last write wins, soft deletes) ----

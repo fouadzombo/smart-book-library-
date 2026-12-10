@@ -15,6 +15,18 @@ String? _d(dynamic v) {
   return s.length >= 10 ? s.substring(0, 10) : s;
 }
 
+List<Map<String, String>> _links(dynamic v) {
+  if (v is! List) return [];
+  final out = <Map<String, String>>[];
+  for (final e in v) {
+    if (e is Map) {
+      final url = _s(e['url']);
+      if (url.isNotEmpty) out.add({'title': _s(e['title']), 'url': url});
+    }
+  }
+  return out;
+}
+
 class Book {
   Book({String? id}) : id = id ?? const Uuid().v4();
 
@@ -49,6 +61,10 @@ class Book {
     finishedAt = _d(m['finished_at']);
     readingMinutes = _i(m['reading_minutes']) ?? 0;
     readerNotes = _s(m['reader_notes']);
+    quotesText = _s(m['quotes_text']);
+    links = _links(m['links']);
+    filePath = _s(m['file_path']);
+    fileName = _s(m['file_name']);
     cover = _s(m['cover']);
     coverPath = _s(m['cover_path']);
     deleted = m['deleted'] == true;
@@ -86,16 +102,14 @@ class Book {
   String? finishedAt;
   int readingMinutes = 0;
   String readerNotes = '';
+  String quotesText = '';
+  List<Map<String, String>> links = [];
+  String filePath = '';
+  String fileName = '';
   String cover = '';
   String coverPath = '';
   bool deleted = false;
   DateTime updatedAt = DateTime.now().toUtc();
-
-  double get progress {
-    final p = pages;
-    if (p == null || p <= 0) return readingStatus == 'read' ? 1 : 0;
-    return (currentPage / p).clamp(0.0, 1.0);
-  }
 
   Map<String, dynamic> toMap() => {
         'id': id,
@@ -128,6 +142,10 @@ class Book {
         'finished_at': finishedAt,
         'reading_minutes': readingMinutes,
         'reader_notes': readerNotes,
+        'quotes_text': quotesText,
+        'links': links,
+        'file_path': filePath,
+        'file_name': fileName,
         'cover': cover,
         'cover_path': coverPath,
         'deleted': deleted,
