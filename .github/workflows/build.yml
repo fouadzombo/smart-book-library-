@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
 
 jobs:
   android:
@@ -18,24 +20,9 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Generate platform folders
+      - name: Prepare project
         shell: bash
-        run: |
-          cp -r lib /tmp/lib_backup
-          cp pubspec.yaml /tmp/pubspec_backup.yaml
-          flutter create --platforms=android --org com.maktabati --project-name smart_book_library .
-          rm -rf lib && cp -r /tmp/lib_backup lib
-          cp /tmp/pubspec_backup.yaml pubspec.yaml
-          rm -rf test
-      - name: Permissions and minSdk
-        shell: bash
-        run: |
-          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application#' android/app/src/main/AndroidManifest.xml
-          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts || true
-          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle || true
-          sed -i '/^android {/a\    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }' android/app/build.gradle.kts || true
-          sed -i '/^android {/a\    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }' android/app/build.gradle || true
-      - run: flutter pub get
+        run: bash ci/prepare.sh android
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
@@ -51,16 +38,9 @@ jobs:
         run: |
           git clone https://github.com/flutter/flutter.git --depth 1 -b stable "$env:RUNNER_TEMP\flutter"
           "$env:RUNNER_TEMP\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Generate platform folders
+      - name: Prepare project
         shell: bash
-        run: |
-          cp -r lib /tmp/lib_backup
-          cp pubspec.yaml /tmp/pubspec_backup.yaml
-          flutter create --platforms=windows --org com.maktabati --project-name smart_book_library .
-          rm -rf lib && cp -r /tmp/lib_backup lib
-          cp /tmp/pubspec_backup.yaml pubspec.yaml
-          rm -rf test
-      - run: flutter pub get
+        run: bash ci/prepare.sh windows
       - run: flutter build windows --release
       - name: Build installer
         shell: pwsh
