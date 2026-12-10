@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
 
 permissions:
   contents: read
@@ -26,16 +28,9 @@ jobs:
         with:
           channel: stable
           cache: true
-      - name: Generate platform folders
+      - name: Prepare project
         shell: bash
-        run: |
-          cp -r lib /tmp/lib_backup
-          cp pubspec.yaml /tmp/pubspec_backup.yaml
-          flutter create --platforms=web --org com.maktabati --project-name smart_book_library .
-          rm -rf lib && cp -r /tmp/lib_backup lib
-          cp /tmp/pubspec_backup.yaml pubspec.yaml
-          rm -rf test
-      - run: flutter pub get
+        run: bash ci/prepare.sh web
       - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
