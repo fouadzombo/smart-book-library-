@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -28,14 +30,31 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _index = 0;
   BookFilter _filter = BookFilter();
+  Timer? _syncTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     store.sync();
+    // keep devices in step: sync every minute and whenever the app returns
+    _syncTimer =
+        Timer.periodic(const Duration(seconds: 60), (_) => store.sync());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) store.sync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTimer?.cancel();
+    super.dispose();
   }
 
   void _openFilter(BookFilter f) => setState(() {
@@ -54,6 +73,11 @@ class _HomeScreenState extends State<HomeScreen> {
               title: Text(tr(c, 'scan_barcode')),
               onTap: () => Navigator.pop(c, 'scan'),
             ),
+          ListTile(
+            leading: const Icon(Icons.document_scanner),
+            title: Text(tr(c, 'add_from_photo')),
+            onTap: () => Navigator.pop(c, 'photo'),
+          ),
           ListTile(
             leading: const Icon(Icons.edit),
             title: Text(tr(c, 'add_manual')),
@@ -74,6 +98,11 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted || isbn == null) return;
       Navigator.push(context,
           MaterialPageRoute(builder: (_) => BookFormScreen(isbn: isbn)));
+    } else if (choice == 'photo') {
+      Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => const BookFormScreen(autoScan: true)));
     } else if (choice == 'pdf') {
       if (store.user == null) {
         ScaffoldMessenger.of(context).showSnackBar(

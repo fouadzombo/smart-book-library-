@@ -146,6 +146,14 @@ const Map<String, String> _en = {
   'c_dash_wishlist': 'Dashboard: Wishlist',
   'c_dash_not_owned': 'Dashboard: Not owned',
   'c_dash_text': 'Dashboard card text',
+  'add_from_photo': 'Add from a cover photo',
+  'scan_cover': 'Recognize from cover photo',
+  'scan_working': 'Reading the cover...',
+  'scan_no_key':
+      'Cover recognition is not activated yet: an AI key must be added in Supabase (Edge Functions → Secrets).',
+  'scan_need_login': 'Sign in to use cover recognition.',
+  'scan_failed': 'Could not read the cover',
+  'scan_done': 'Cover recognized. Review the information before saving.',
 };
 
 const Map<String, String> _ar = {
@@ -294,6 +302,14 @@ const Map<String, String> _ar = {
   'c_dash_wishlist': 'الرئيسية: قائمة الأمنيات',
   'c_dash_not_owned': 'الرئيسية: لا أمتلكها',
   'c_dash_text': 'نص بطاقات الرئيسية',
+  'add_from_photo': 'إضافة من صورة الغلاف',
+  'scan_cover': 'التعرف من صورة الغلاف',
+  'scan_working': 'جارٍ قراءة الغلاف...',
+  'scan_no_key':
+      'التعرف على الغلاف غير مفعّل بعد: يجب إضافة مفتاح الذكاء الاصطناعي في Supabase (Edge Functions ← Secrets).',
+  'scan_need_login': 'سجّل الدخول لاستخدام التعرف على الغلاف.',
+  'scan_failed': 'تعذرت قراءة الغلاف',
+  'scan_done': 'تم التعرف على الغلاف. راجع المعلومات قبل الحفظ.',
 };
 
 const Map<String, String> _fr = {
@@ -443,6 +459,14 @@ const Map<String, String> _fr = {
   'c_dash_wishlist': 'Accueil : Liste de souhaits',
   'c_dash_not_owned': 'Accueil : Non possédés',
   'c_dash_text': "Texte des cartes d'accueil",
+  'add_from_photo': 'Ajouter depuis une photo de couverture',
+  'scan_cover': 'Reconnaître depuis la couverture',
+  'scan_working': 'Lecture de la couverture...',
+  'scan_no_key':
+      "La reconnaissance de couverture n'est pas encore activée : il faut ajouter une clé IA dans Supabase (Edge Functions → Secrets).",
+  'scan_need_login': 'Connectez-vous pour utiliser la reconnaissance de couverture.',
+  'scan_failed': 'Impossible de lire la couverture',
+  'scan_done': 'Couverture reconnue. Vérifiez les informations avant d\'enregistrer.',
 };
 
 String tr(BuildContext c, String k) {

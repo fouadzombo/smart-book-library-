@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import '../models/book.dart';
 import '../services/book_lookup.dart';
@@ -14,10 +17,12 @@ import '../strings.dart';
 import '../widgets/cover_image.dart';
 
 class BookFormScreen extends StatefulWidget {
-  const BookFormScreen({super.key, this.book, this.isbn, this.pdf});
+  const BookFormScreen(
+      {super.key, this.book, this.isbn, this.pdf, this.autoScan = false});
   final Book? book;
   final String? isbn;
   final XFile? pdf;
+  final bool autoScan;
 
   @override
   State<BookFormScreen> createState() => _BookFormScreenState();
@@ -88,6 +93,9 @@ class _BookFormScreenState extends State<BookFormScreen> {
       _c['isbn']!.text = widget.isbn!;
       WidgetsBinding.instance.addPostFrameCallback((_) => _lookup(auto: true));
     }
+    if (widget.autoScan) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scanCover());
+    }
     if (widget.pdf != null) {
       _format = 'digital';
       WidgetsBinding.instance
@@ -149,6 +157,18 @@ class _BookFormScreenState extends State<BookFormScreen> {
       );
     }
     if (pick == null || !mounted) return;
+    // a text-search hit often lacks publisher/translator: complete it
+    // through its ISBN (empty fields only).
+    if (pick.isbn.isNotEmpty &&
+        (pick.publisher.isEmpty || pick.translator.isEmpty || pick.pages == null)) {
+      setState(() => _busy = true);
+      try {
+        final more = await BookLookup.search(pick.isbn, lang: _searchLang);
+        if (more.books.isNotEmpty) BookLookup.fill(pick, more.books.first);
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() => _busy = false);
+    }
     _apply(pick);
     _snack(tr(context, 'review_info'));
   }
@@ -162,6 +182,8 @@ class _BookFormScreenState extends State<BookFormScreen> {
     put('authors', r.authors);
     put('publisher', r.publisher);
     put('publisher_place', r.publisherPlace);
+    put('translator', r.translator);
+    put('editor', r.editor);
     put('year', r.year);
     put('isbn', r.isbn);
     put('lang', BookLookup.langName(r.lang));
@@ -210,6 +232,167 @@ class _BookFormScreenState extends State<BookFormScreen> {
       if (path != null) _coverPath = path;
     } catch (e) {
       if (mounted) _snack(e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ------------------------------------------------- cover photo recognition
+  Future<ImageSource?> _chooseSource() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return ImageSource.gallery;
+    }
+    return showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.photo_camera),
+            title: Text(tr(c, 'camera')),
+            onTap: () => Navigator.pop(c, ImageSource.camera),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library),
+            title: Text(tr(c, 'gallery')),
+            onTap: () => Navigator.pop(c, ImageSource.gallery),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<Uint8List> _shrink(Uint8List b) async {
+    if (b.length < 1500 * 1024) return b;
+    try {
+      final codec = await ui.instantiateImageCodec(b, targetWidth: 1100);
+      final f = await codec.getNextFrame();
+      final bd = await f.image.toByteData(format: ui.ImageByteFormat.png);
+      if (bd != null) return bd.buffer.asUint8List();
+    } catch (_) {}
+    return b;
+  }
+
+  bool _similar(String a, String b) {
+    String n(String x) => x.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
+    final x = n(a), y = n(b);
+    if (x.isEmpty || y.isEmpty) return false;
+    return x.contains(y) || y.contains(x);
+  }
+
+  void _fillEmpty(Book m) {
+    void put(String k, String v) {
+      if (v.isNotEmpty && _c[k]!.text.trim().isEmpty) _c[k]!.text = v;
+    }
+
+    put('title', m.title);
+    put('authors', m.authors);
+    put('publisher', m.publisher);
+    put('publisher_place', m.publisherPlace);
+    put('translator', m.translator);
+    put('editor', m.editor);
+    put('year', m.year);
+    put('isbn', m.isbn);
+    put('lang', BookLookup.langName(m.lang));
+    put('category', m.category);
+    put('description', m.description);
+    if (m.pages != null && _c['pages']!.text.trim().isEmpty) {
+      _c['pages']!.text = '${m.pages}';
+    }
+    if (_cover.isEmpty && _coverPath.isEmpty && m.cover.isNotEmpty) {
+      _cover = m.cover;
+    }
+  }
+
+  Future<void> _scanCover() async {
+    if (store.user == null) {
+      _snack(tr(context, 'scan_need_login'));
+      return;
+    }
+    final src = await _chooseSource();
+    if (src == null || !mounted) return;
+    try {
+      final x = await ImagePicker()
+          .pickImage(source: src, maxWidth: 1600, imageQuality: 82);
+      if (x == null || !mounted) return;
+      setState(() => _busy = true);
+      _snack(tr(context, 'scan_working'));
+      var bytes = await x.readAsBytes();
+      bytes = await _shrink(bytes);
+      final isPng = bytes.length > 4 &&
+          bytes[0] == 0x89 &&
+          bytes[1] == 0x50 &&
+          bytes[2] == 0x4E;
+      final res = await Supabase.instance.client.functions
+          .invoke('book-scan', body: {
+            'image': base64Encode(bytes),
+            'mime': isPng ? 'image/png' : 'image/jpeg',
+          })
+          .timeout(const Duration(seconds: 75));
+      if (!mounted) return;
+      final data = res.data;
+      if (data is! Map) {
+        _snack(tr(context, 'scan_failed'));
+        return;
+      }
+      final err = data['error'];
+      if (err == 'no_key') {
+        _snack(tr(context, 'scan_no_key'));
+        return;
+      }
+      if (err != null) {
+        final st = data['status'] != null ? ' ${data['status']}' : '';
+        _snack('${tr(context, 'scan_failed')} ($err$st)');
+        return;
+      }
+      final r = Map<String, dynamic>.from(data['result'] as Map);
+      String v(String k) => (r[k] ?? '').toString().trim();
+      void put(String k, String val) {
+        if (val.isNotEmpty) _c[k]!.text = val;
+      }
+
+      put('title', v('title'));
+      put('original_title', v('original_title'));
+      put('authors', v('authors'));
+      put('translator', v('translator'));
+      put('editor', v('editor'));
+      put('publisher', v('publisher'));
+      put('publisher_place', v('publisher_place'));
+      put('year', v('year'));
+      put('isbn', v('isbn'));
+      put('edition', v('edition'));
+      put('lang', BookLookup.langName(v('lang')));
+
+      // keep the photo as the book's cover
+      try {
+        final path = await store.uploadCover(_orig.id, bytes);
+        if (path != null) {
+          _coverPath = path;
+          _cover = '';
+        }
+      } catch (_) {}
+      if (mounted) setState(() {});
+
+      // complete the remaining fields from the catalogs
+      final isbn = BookLookup.cleanIsbn(v('isbn'));
+      final title = v('title');
+      if (isbn.length >= 10 || title.isNotEmpty) {
+        final firstAuthor = v('authors').split(RegExp(r'[,،]')).first.trim();
+        final q = BookLookup.looksLikeIsbn(isbn) ? isbn : '$title $firstAuthor'.trim();
+        final lang = ['ar', 'fr', 'en'].contains(v('lang')) ? v('lang') : null;
+        final lr = await BookLookup.search(q, lang: _searchLang ?? lang);
+        if (lr.books.isNotEmpty) {
+          final m = lr.books.first;
+          if (BookLookup.looksLikeIsbn(isbn) || _similar(title, m.title)) {
+            _fillEmpty(m);
+          }
+        }
+      }
+      if (mounted) {
+        setState(() {});
+        _snack(tr(context, 'scan_done'));
+      }
+    } catch (e) {
+      if (mounted) _snack('${tr(context, 'scan_failed')} ($e)');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -679,6 +862,11 @@ class _BookFormScreenState extends State<BookFormScreen> {
                         onPressed: _busy ? null : () => _lookup(),
                         icon: const Icon(Icons.travel_explore),
                         label: Text(tr(context, 'search_online')),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _busy ? null : _scanCover,
+                        icon: const Icon(Icons.document_scanner),
+                        label: Text(tr(context, 'scan_cover')),
                       ),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _pickCover,

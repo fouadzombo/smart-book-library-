@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 import '../models/book.dart';
 
@@ -57,11 +58,55 @@ class BookLookup {
     return _langNames[two] ?? code;
   }
 
-  /// Searches by ISBN or free text. Only returns data the sources provide;
-  /// nothing is invented. [lang] is 'ar', 'fr', 'en' or null (any).
+  /// Searches by ISBN or free text through the server-side `book-search`
+  /// function (Open Library + French national library + Google when
+  /// available). Falls back to direct calls if the function is unreachable.
+  /// Only returns data the catalogs provide; nothing is invented.
   static Future<LookupResult> search(String query, {String? lang}) async {
     final q = query.trim();
     if (q.isEmpty) return LookupResult([]);
+    try {
+      final res = await Supabase.instance.client.functions
+          .invoke('book-search', body: {'q': q, if (lang != null) 'lang': lang})
+          .timeout(const Duration(seconds: 40));
+      final data = res.data;
+      if (data is Map && data['results'] is List) {
+        final out = <Book>[];
+        for (final r in data['results'] as List) {
+          if (r is Map) {
+            final b = _fromRemote(r);
+            if (b.title.isNotEmpty) out.add(b);
+          }
+        }
+        if (out.isNotEmpty) return LookupResult(out);
+      }
+    } catch (_) {
+      // fall through to the direct lookup below
+    }
+    return _searchDirect(q, lang: lang);
+  }
+
+  static Book _fromRemote(Map r) {
+    String s(dynamic v) => v == null ? '' : v.toString();
+    final b = Book();
+    b.title = s(r['title']);
+    b.authors = s(r['authors']);
+    b.translator = s(r['translator']);
+    b.editor = s(r['editor']);
+    b.publisher = s(r['publisher']);
+    b.publisherPlace = s(r['publisher_place']);
+    b.year = s(r['year']);
+    b.isbn = s(r['isbn']);
+    final pg = r['pages'];
+    b.pages = pg is int ? pg : int.tryParse(s(pg));
+    b.lang = s(r['lang']);
+    b.cover = s(r['cover']);
+    b.description = s(r['description']);
+    b.category = s(r['category']);
+    return b;
+  }
+
+  static Future<LookupResult> _searchDirect(String q, {String? lang}) async {
     final isbn = looksLikeIsbn(q) ? cleanIsbn(q) : null;
 
     var failures = 0;
@@ -89,7 +134,7 @@ class BookLookup {
       if (g.isEmpty) {
         out.addAll(o);
       } else {
-        if (o.isNotEmpty) _fill(g.first, o.first);
+        if (o.isNotEmpty) fill(g.first, o.first);
         out.addAll(g);
       }
       for (final b in out) {
@@ -216,12 +261,17 @@ class BookLookup {
     return out;
   }
 
-  static void _fill(Book t, Book s) {
+  static void fill(Book t, Book s) {
     if (t.title.isEmpty) t.title = s.title;
     if (t.authors.isEmpty) t.authors = s.authors;
     if (t.publisher.isEmpty) t.publisher = s.publisher;
     if (t.publisherPlace.isEmpty) t.publisherPlace = s.publisherPlace;
+    if (t.translator.isEmpty) t.translator = s.translator;
+    if (t.editor.isEmpty) t.editor = s.editor;
     if (t.year.isEmpty) t.year = s.year;
+    if (t.lang.isEmpty) t.lang = s.lang;
+    if (t.category.isEmpty) t.category = s.category;
+    if (t.isbn.isEmpty) t.isbn = s.isbn;
     t.pages ??= s.pages;
     if (t.cover.isEmpty) t.cover = s.cover;
   }
