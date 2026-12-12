@@ -37,7 +37,7 @@ const Map<String, String> _en = {
   'lang_fr': 'French',
   'lang_en': 'English',
   'enter_query': 'Type a title or an ISBN first.',
-  'no_results': 'No results found for this search.',
+  'no_results': 'No relevant results found. Try the Google search button.',
   'no_connection':
       'The search service could not be reached (no internet or a temporary limit). Try again in a moment.',
   'review_info': 'Review the retrieved information before saving.',
@@ -154,6 +154,8 @@ const Map<String, String> _en = {
   'scan_need_login': 'Sign in to use cover recognition.',
   'scan_failed': 'Could not read the cover',
   'scan_done': 'Cover recognized. Review the information before saving.',
+  'search_google': 'Search in Google',
+  'romanized': 'Latin transliteration (not Arabic script)',
 };
 
 const Map<String, String> _ar = {
@@ -193,7 +195,7 @@ const Map<String, String> _ar = {
   'lang_fr': 'الفرنسية',
   'lang_en': 'الإنجليزية',
   'enter_query': 'اكتب عنوان الكتاب أو رقم ISBN أولاً.',
-  'no_results': 'لا توجد نتائج لهذا البحث.',
+  'no_results': 'لا توجد نتائج مطابقة. جرّب زر البحث في Google.',
   'no_connection':
       'تعذر الوصول إلى خدمة البحث (لا يوجد إنترنت أو حدٌّ مؤقت). أعد المحاولة بعد قليل.',
   'review_info': 'راجع المعلومات المجلوبة قبل الحفظ.',
@@ -310,6 +312,8 @@ const Map<String, String> _ar = {
   'scan_need_login': 'سجّل الدخول لاستخدام التعرف على الغلاف.',
   'scan_failed': 'تعذرت قراءة الغلاف',
   'scan_done': 'تم التعرف على الغلاف. راجع المعلومات قبل الحفظ.',
+  'search_google': 'بحث في Google',
+  'romanized': 'مكتوب بحروف لاتينية (وليس بالعربية)',
 };
 
 const Map<String, String> _fr = {
@@ -349,7 +353,7 @@ const Map<String, String> _fr = {
   'lang_fr': 'Français',
   'lang_en': 'Anglais',
   'enter_query': "Saisissez d'abord un titre ou un ISBN.",
-  'no_results': 'Aucun résultat pour cette recherche.',
+  'no_results': "Aucun résultat pertinent. Essayez le bouton de recherche Google.",
   'no_connection':
       "Le service de recherche est injoignable (pas d'internet ou limite temporaire). Réessayez dans un instant.",
   'review_info': "Vérifiez les informations récupérées avant d'enregistrer.",
@@ -467,6 +471,8 @@ const Map<String, String> _fr = {
   'scan_need_login': 'Connectez-vous pour utiliser la reconnaissance de couverture.',
   'scan_failed': 'Impossible de lire la couverture',
   'scan_done': 'Couverture reconnue. Vérifiez les informations avant d\'enregistrer.',
+  'search_google': 'Rechercher sur Google',
+  'romanized': 'Translittération latine (pas en écriture arabe)',
 };
 
 String tr(BuildContext c, String k) {

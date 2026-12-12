@@ -26,8 +26,21 @@ class Store extends ChangeNotifier {
   Future<void> init() async {
     _books = await Hive.openBox('books');
     _meta = await Hive.openBox('meta');
+    // Stay signed in: if the library lost its session, restore it from our
+    // own saved refresh token (cleared only by an explicit sign-out).
+    try {
+      if (_sb.auth.currentSession == null) {
+        final rt = _meta.get('rt') as String?;
+        if (rt != null && rt.isNotEmpty) await _sb.auth.setSession(rt);
+      }
+    } catch (_) {}
     _sb.auth.onAuthStateChange.listen((s) {
-      if (s.session != null) unawaited(sync());
+      final sess = s.session;
+      if (sess != null) {
+        final rt = sess.refreshToken;
+        if (rt != null && rt.isNotEmpty) _meta.put('rt', rt);
+        unawaited(sync());
+      }
     });
   }
 
@@ -264,10 +277,13 @@ class Store extends ChangeNotifier {
     }
   }
 
+  void forgetCoverUrl(String path) => _urlCache.remove(path);
+
   Future<void> signOut() async {
     try {
       await sync();
     } catch (_) {}
+    await _meta.delete('rt');
     await _sb.auth.signOut();
     await _books.clear();
     await _meta.delete('dirty');

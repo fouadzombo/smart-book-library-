@@ -111,6 +111,11 @@ class Book {
   bool deleted = false;
   DateTime updatedAt = DateTime.now().toUtc();
 
+  // Search-result helpers (not saved with the book)
+  List<String> coverCandidates = [];
+  bool romanized = false;
+  String source = '';
+
   Map<String, dynamic> toMap() => {
         'id': id,
         'title': title,

@@ -136,41 +136,147 @@ class _BookFormScreenState extends State<BookFormScreen> {
       _snack(tr(context, res.unreachable ? 'no_connection' : 'no_results'));
       return;
     }
-    Book? pick = res.books.first;
-    if (!BookLookup.looksLikeIsbn(q) && res.books.length > 1) {
-      pick = await showDialog<Book>(
-        context: context,
-        builder: (c) => SimpleDialog(
-          title: Text(tr(c, 'pick_result')),
-          children: [
-            for (final r in res.books)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(c, r),
-                child: Text(
-                  [r.title, r.authors, r.year]
-                      .where((s) => s.isNotEmpty)
-                      .join(' · '),
-                ),
-              ),
-          ],
-        ),
-      );
-    }
+    // always let the user choose the right edition
+    final pick = await _chooseCandidate(res.books);
     if (pick == null || !mounted) return;
+    setState(() => _busy = true);
     // a text-search hit often lacks publisher/translator: complete it
     // through its ISBN (empty fields only).
-    if (pick.isbn.isNotEmpty &&
+    if (!BookLookup.looksLikeIsbn(q) &&
+        pick.isbn.isNotEmpty &&
         (pick.publisher.isEmpty || pick.translator.isEmpty || pick.pages == null)) {
-      setState(() => _busy = true);
       try {
         final more = await BookLookup.search(pick.isbn, lang: _searchLang);
         if (more.books.isNotEmpty) BookLookup.fill(pick, more.books.first);
       } catch (_) {}
-      if (!mounted) return;
-      setState(() => _busy = false);
     }
+    if (!mounted) return;
     _apply(pick);
+    await _fetchBestCover(pick);
+    if (!mounted) return;
+    setState(() => _busy = false);
     _snack(tr(context, 'review_info'));
+  }
+
+  Widget _thumb(Book r) {
+    final url = r.cover.isNotEmpty
+        ? r.cover
+        : (r.coverCandidates.isNotEmpty ? r.coverCandidates.last : '');
+    const icon = Icon(Icons.menu_book);
+    return SizedBox(
+      width: 40,
+      height: 56,
+      child: url.isEmpty
+          ? icon
+          : Image.network(
+              url,
+              fit: BoxFit.cover,
+              webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+              errorBuilder: (_, __, ___) => icon,
+            ),
+    );
+  }
+
+  Future<Book?> _chooseCandidate(List<Book> list) {
+    return showDialog<Book>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr(c, 'pick_result')),
+        content: SizedBox(
+          width: 520,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final r in list)
+                Card(
+                  child: ListTile(
+                    leading: _thumb(r),
+                    title: Text(r.title,
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                      [r.authors, r.publisher, r.year]
+                          .where((x) => x.isNotEmpty)
+                          .join(' · '),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: r.romanized
+                        ? Tooltip(
+                            message: tr(c, 'romanized'),
+                            child: const Icon(Icons.warning_amber_rounded),
+                          )
+                        : null,
+                    onTap: () => Navigator.pop(c, r),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: _googleSearch,
+            icon: const Icon(Icons.open_in_new),
+            label: Text(tr(c, 'search_google')),
+          ),
+          TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(tr(c, 'cancel'))),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _googleSearch() async {
+    final t = _c['title']!.text.trim();
+    final a = _c['authors']!.text.trim();
+    final q = t.isNotEmpty ? '$t $a'.trim() : _c['isbn']!.text.trim();
+    if (q.isEmpty) {
+      _snack(tr(context, 'enter_query'));
+      return;
+    }
+    await openUrl('https://www.google.com/search?q=${Uri.encodeQueryComponent(q)}');
+  }
+
+  /// Fetches the highest-quality cover among the candidates on the server and
+  /// keeps it in the user's own storage (needs an account); otherwise falls
+  /// back to the best direct link.
+  Future<void> _fetchBestCover(Book pick) async {
+    final cands = <String>[...pick.coverCandidates];
+    if (pick.cover.isNotEmpty && !cands.contains(pick.cover)) {
+      cands.add(pick.cover);
+    }
+    if (cands.isEmpty) return;
+    if (store.user == null) {
+      if (mounted) {
+        setState(() {
+          _cover = pick.cover.isNotEmpty ? pick.cover : cands.first;
+          _coverPath = '';
+        });
+      }
+      return;
+    }
+    try {
+      final res = await Supabase.instance.client.functions
+          .invoke('book-cover', body: {
+            'book_id': _orig.id,
+            'candidates': cands.take(8).toList(),
+          })
+          .timeout(const Duration(seconds: 60));
+      final d = res.data;
+      if (d is Map && d['path'] is String) {
+        store.forgetCoverUrl(d['path'] as String);
+        if (mounted) {
+          setState(() {
+            _coverPath = d['path'] as String;
+            _cover = '';
+          });
+        }
+      } else if (pick.cover.isNotEmpty && mounted) {
+        setState(() => _cover = pick.cover);
+      }
+    } catch (_) {
+      if (pick.cover.isNotEmpty && mounted) setState(() => _cover = pick.cover);
+    }
   }
 
   void _apply(Book r) {
@@ -190,7 +296,6 @@ class _BookFormScreenState extends State<BookFormScreen> {
     put('category', r.category);
     put('description', r.description);
     if (r.pages != null) _c['pages']!.text = '${r.pages}';
-    if (r.cover.isNotEmpty) _cover = r.cover;
     setState(() {});
   }
 
@@ -867,6 +972,11 @@ class _BookFormScreenState extends State<BookFormScreen> {
                         onPressed: _busy ? null : _scanCover,
                         icon: const Icon(Icons.document_scanner),
                         label: Text(tr(context, 'scan_cover')),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _googleSearch,
+                        icon: const Icon(Icons.language),
+                        label: Text(tr(context, 'search_google')),
                       ),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _pickCover,

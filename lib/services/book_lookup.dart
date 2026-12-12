@@ -103,6 +103,12 @@ class BookLookup {
     b.cover = s(r['cover']);
     b.description = s(r['description']);
     b.category = s(r['category']);
+    b.source = s(r['source']);
+    b.romanized = r['romanized'] == true;
+    final cv = r['covers'];
+    if (cv is List) {
+      b.coverCandidates = cv.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+    }
     return b;
   }
 
@@ -272,6 +278,9 @@ class BookLookup {
     if (t.lang.isEmpty) t.lang = s.lang;
     if (t.category.isEmpty) t.category = s.category;
     if (t.isbn.isEmpty) t.isbn = s.isbn;
+    for (final u in s.coverCandidates) {
+      if (!t.coverCandidates.contains(u)) t.coverCandidates.add(u);
+    }
     t.pages ??= s.pages;
     if (t.cover.isEmpty) t.cover = s.cover;
   }
